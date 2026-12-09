@@ -112,7 +112,7 @@ onUnmounted(() => {
 | :--- | :--- | :--- | :--- |
 | `assetBasePath` | `string` | `'/retro-studio'` | 静态资源根目录（部署在二级路径时需同步修改） |
 | `dracoDecoderPath` | `string` | `''` | 自定义 Draco 解码器路径，留空默认读取 `${assetBasePath}/draco/` |
-| `textureExt` | `string` | `'png'` | 烘焙贴图文件后缀名（`'png'` / `'jpg'` / `'webp'`） |
+| `textureExt` | `string` | `'webp'` | 烘焙贴图文件后缀名（`'png'` / `'jpg'` / `'webp'`） |
 | `defaultScreenImage` | `string` | `'/retro-studio/textures/screen_1.jpg'` | 屏幕初始显示的图片路径 |
 | `background` | `string` | `'#1a1a1a'` | 场景背景色 |
 | `cameraOffset` | `object` | `{ x: 0, y: 0, z: 0 }` | 相对 Blender 原始机位的偏移量 |

@@ -3,10 +3,9 @@ import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
 import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
+import { ShaderPass } from "three/addons/postprocessing/ShaderPass.js";
 import { World } from "./World.js";
 import { CameraParallax } from "./CameraParallax.js";
-
-import { ShaderPass } from "three/addons/postprocessing/ShaderPass.js";
 import { ColorGradingShader } from "./ColorGradingShader.js";
 
 export class RetroStudio {
@@ -15,12 +14,12 @@ export class RetroStudio {
         this.isDisposed = false;
         this.rafId = null;
 
-        // 合并默认配置（对方只需要传想改的字段）
+        // 合并默认配置
         this.config = {
             assetBasePath: "/retro-studio",
             background: "#1a1a1a",
-            textureExt: "png",
-            defaultScreenImage: "/retro-studio/textures/screen_1.jpg",
+            textureExt: "webp",
+            defaultScreenImage: "", // 默认留空，由外部业务传入当前项目封面
             dracoDecoderPath: "",
             ...options,
             cameraOffset: { x: 0, y: 0, z: 0, ...options.cameraOffset },
@@ -93,7 +92,6 @@ export class RetroStudio {
         this.renderer.outputColorSpace = THREE.SRGBColorSpace;
         this.renderer.toneMapping = THREE.AgXToneMapping;
 
-        // 自动创建并挂载 canvas 到对方传入的容器里
         this.renderer.domElement.style.display = "block";
         this.renderer.domElement.style.width = "100%";
         this.renderer.domElement.style.height = "100%";
@@ -125,7 +123,6 @@ export class RetroStudio {
 
         this.composer.addPass(new OutputPass());
 
-        // 4. 色彩调节通道（饱和度 / 对比度）
         const {
             enabled: cgEnabled,
             saturation,
@@ -223,7 +220,6 @@ export class RetroStudio {
         this.cameraController?.dispose();
         this.world?.dispose();
 
-        // 遍历释放几何体、材质、贴图
         this.scene.traverse((obj) => {
             if (obj.geometry) obj.geometry.dispose();
             if (obj.material) {

@@ -8,10 +8,13 @@ const studio = new RetroStudio(container, {
 
 // --- 临时测试代码：按空格键切换屏幕图片 ---
 const testImages = [
-  '/retro-studio/textures/screen_1.jpg', // 换成你 public 目录下实际存在的图片路径
-  '/retro-studio/textures/screen_2.jpg',
+  '/dev-test/screen_1.jpg', // 换成你 public 目录下实际存在的图片路径
+  '/dev-test/screen_2.jpg',
 ];
 let currentIndex = 0;
+
+// 设置初始图片
+studio.world.setScreenImage(testImages[currentIndex]);
 
 window.addEventListener('keydown', (e) => {
   if (e.code === 'Space') {

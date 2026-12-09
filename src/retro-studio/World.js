@@ -8,14 +8,20 @@ export class World {
     constructor(app) {
         this.app = app;
         this.scene = app.scene;
-        this.basePath = app.config.assetBasePath.replace(/\/$/, ""); // 去掉末尾多余斜杠
-        this.textureExt = app.config.textureExt || "jpg";
+        this.basePath = app.config.assetBasePath.replace(/\/$/, "");
+        this.textureExt = app.config.textureExt || "webp";
 
         this.mixer = null;
         this.textureLoader = new THREE.TextureLoader();
+        this.textureLoader.setCrossOrigin("anonymous"); // 支持外部 CDN / OSS 封面图链接
+
         this.lightBeamMaterial = null;
         this.screenMaterial = null;
-        this.originalCameraPos = null; // 记录 Blender 原始机位，方便随时调整偏移
+        this.originalCameraPos = null;
+
+        this.hasLoadedInitialScreen = false;
+        this.pendingScreenImage = app.config.defaultScreenImage || null;
+        this.screenRequestId = 0;
 
         this.screenTransition = {
             active: false,
@@ -25,7 +31,6 @@ export class World {
             nextTexture: null,
         };
 
-        // 初始化 Draco 解码器
         this.dracoLoader = new DRACOLoader();
         const dracoPath =
             app.config.dracoDecoderPath || `${this.basePath}/draco/`;
@@ -49,7 +54,7 @@ export class World {
                 const model = gltf.scene;
 
                 model.traverse((child) => {
-                    // 体积光束 Shader
+                    // 1. 体积光束 Shader
                     if (
                         child.name === "light_01" ||
                         child.name === "light_02"
@@ -75,7 +80,7 @@ export class World {
                         return;
                     }
 
-                    // 3. 给屏幕赋予 CRT Shader（请确保 'Screen' 与 Blender 中物体名一致）
+                    // 2. CRT 屏幕材质
                     if (child.name === "Screen" && child.isMesh) {
                         this.screenMaterial = createCRTScreenMaterial({
                             scanlineIntensity: 0.25,
@@ -83,15 +88,16 @@ export class World {
                         });
                         child.material = this.screenMaterial;
 
-                        if (this.app.config.defaultScreenImage) {
-                            this.setScreenImage(
-                                this.app.config.defaultScreenImage,
-                            );
+                        // 若模型加载完成前外部已传入封面，立即加载
+                        if (this.pendingScreenImage) {
+                            const url = this.pendingScreenImage;
+                            this.pendingScreenImage = null;
+                            this.setScreenImage(url);
                         }
                         return;
                     }
 
-                    // 4. 其余网格自动匹配同名烘焙贴图
+                    // 3. 其余网格自动匹配同名烘焙贴图
                     if (child.isMesh) {
                         this.applyBakedTexture(child);
                     }
@@ -110,7 +116,6 @@ export class World {
                     });
                 }
 
-                // 模型解析完成后即可释放 Draco Worker，节省内存
                 this.dracoLoader.dispose();
                 this.dracoLoader = null;
             },
@@ -148,23 +153,40 @@ export class World {
     }
 
     setScreenImage(imageUrl) {
-        if (!this.screenMaterial) return;
+        if (!imageUrl) return;
+
+        // 模型尚未加载完成时，缓存最新的封面地址
+        if (!this.screenMaterial) {
+            this.pendingScreenImage = imageUrl;
+            return;
+        }
+
+        const requestId = ++this.screenRequestId;
 
         this.textureLoader.load(
             imageUrl,
             (newTexture) => {
-                if (this.app.isDisposed) {
+                // 组件已销毁或用户已快速切换到更新的图片时，直接丢弃过期请求
+                if (
+                    this.app.isDisposed ||
+                    requestId !== this.screenRequestId
+                ) {
                     newTexture.dispose();
                     return;
                 }
+
                 newTexture.flipY = false;
                 newTexture.colorSpace = THREE.SRGBColorSpace;
                 newTexture.minFilter = THREE.LinearFilter;
                 newTexture.magFilter = THREE.LinearFilter;
 
-                // 首次加载直接显示
-                if (!this.screenMaterial.uniforms.uTexture.value) {
+                // 首次加载封面：直接替换默认暗屏占位，不触发换台干扰动画
+                if (!this.hasLoadedInitialScreen) {
+                    const oldTexture =
+                        this.screenMaterial.uniforms.uTexture.value;
                     this.screenMaterial.uniforms.uTexture.value = newTexture;
+                    if (oldTexture) oldTexture.dispose();
+                    this.hasLoadedInitialScreen = true;
                     return;
                 }
 
@@ -178,7 +200,7 @@ export class World {
                 this.screenTransition.swapped = false;
             },
             undefined,
-            (err) => console.error("屏幕图片加载失败:", imageUrl, err),
+            (err) => console.error("屏幕封面加载失败:", imageUrl, err),
         );
     }
 
@@ -186,7 +208,6 @@ export class World {
         glbCamera.updateMatrixWorld(true);
         this.scene.attach(glbCamera);
 
-        // 备份 Blender 原始坐标
         this.originalCameraPos = glbCamera.position.clone();
 
         if (glbCamera.isPerspectiveCamera) {
@@ -202,7 +223,6 @@ export class World {
             this.app.renderPass.camera = glbCamera;
         }
 
-        // 应用外部传入的初始相机偏移
         const { x, y, z } = this.app.config.cameraOffset;
         this.applyCameraOffset(x, y, z);
     }
