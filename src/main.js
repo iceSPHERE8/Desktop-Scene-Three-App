@@ -1,0 +1,21 @@
+import './style.css';
+import { RetroStudio } from './retro-studio/index.js';
+
+const container = document.querySelector('#app');
+const studio = new RetroStudio(container, {
+  assetBasePath: '/retro-studio',
+});
+
+// --- 临时测试代码：按空格键切换屏幕图片 ---
+const testImages = [
+  '/retro-studio/textures/screen_1.jpg', // 换成你 public 目录下实际存在的图片路径
+  '/retro-studio/textures/screen_2.jpg',
+];
+let currentIndex = 0;
+
+window.addEventListener('keydown', (e) => {
+  if (e.code === 'Space') {
+    currentIndex = (currentIndex + 1) % testImages.length;
+    studio.world.setScreenImage(testImages[currentIndex]);
+  }
+});
