@@ -165,7 +165,7 @@ onUnmounted(() => {
 
 ### `cameras` 子配置说明
 
-`cameras.landscape`（横屏，默认 `fovOffset: 0`）与 `cameras.portrait`（手机竖屏，默认 `fovOffset: 10`）均支持以下字段：
+`cameras.landscape`（横屏，默认 `fovOffset: 0`）与 `cameras.portrait`（手机竖屏，默认 `fovOffset: 25`）均支持以下字段：
 
 * `offset`: `{ x, y, z }` — 该机位专属的位置微调偏移。
 * `rotationOffset`: `{ x, y, z }` — 该机位专属的角度微调（单位：度；`x` 俯仰、`y` 左右偏航、`z` 滚转）。

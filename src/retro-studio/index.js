@@ -49,7 +49,7 @@ export class RetroStudio {
                 portrait: mergeCameraTuning(
                     {
                         ...DEFAULT_CAMERA_TUNING,
-                        fovOffset: 10,
+                        fovOffset: 25,
                     },
                     options.cameras?.portrait,
                 ),
@@ -111,7 +111,8 @@ export class RetroStudio {
         });
         this.world = new World(this);
 
-        this.clock = new THREE.Clock();
+        this.timer = new THREE.Timer();
+        this.timer.connect(document); // 切换标签页时自动暂停计时，防止切回画面跳帧
         this.initResizeObserver();
         this.tick();
     }
@@ -316,7 +317,8 @@ export class RetroStudio {
         if (this.isDisposed) return;
         this.rafId = window.requestAnimationFrame(() => this.tick());
 
-        const delta = this.clock.getDelta();
+        this.timer.update();
+        const delta = this.timer.getDelta();
         this.cameraController.update(delta);
         this.world.update?.(delta);
         this.composer.render();
@@ -325,6 +327,8 @@ export class RetroStudio {
     dispose() {
         this.isDisposed = true;
         window.cancelAnimationFrame(this.rafId);
+        this.timer?.dispose();
+        this.resizeObserver?.disconnect();
         this.resizeObserver?.disconnect();
         this.cameraController?.dispose();
         this.world?.dispose();

@@ -149,15 +149,6 @@ export class World {
     }
 
     setupBlenderCameras(gltf) {
-        console.log(
-            "[RetroStudio] GLB 内检测到的相机:",
-            (gltf.cameras || []).map((c) => ({
-                name: c.name,
-                parentName: c.parent?.name,
-                fov: c.isPerspectiveCamera ? Number(c.fov.toFixed(2)) : null,
-            })),
-        );
-
         const landscape = this.extractCameraPreset(gltf, LANDSCAPE_CAMERA_NAME);
         const portrait = this.extractCameraPreset(gltf, PORTRAIT_CAMERA_NAME);
         const fallback = gltf.cameras?.[0]
