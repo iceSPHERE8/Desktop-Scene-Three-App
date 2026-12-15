@@ -22,3 +22,9 @@ window.addEventListener('keydown', (e) => {
     studio.world.setScreenImage(testImages[currentIndex]);
   }
 });
+
+// 摄像机动画测试
+window.addEventListener("keydown", (e) => {
+    if (e.key === "1") studio.focusScreen();
+    if (e.key === "2") studio.returnToScene();
+});

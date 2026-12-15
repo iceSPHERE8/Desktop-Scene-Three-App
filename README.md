@@ -6,11 +6,10 @@
 
 * **全烘焙工作流 + Draco / WebP 压缩**：低显存占用、高帧率，内置本地 Draco 解码器，无外部 CDN 依赖。
 * **横/竖屏双机位平滑切换**：自动检测容器宽高比（`< 1` 切换为竖屏机位，`>= 1` 切换为横屏机位），在窗口缩放时平滑过渡位置、旋转与 FOV，并支持对两台相机分别进行细微调试。
-* **视差交互**：基于当前机位支持鼠标阻尼视差与位移幅度限制。
+* **聚焦 Screen 的视差交互**：在不改变原始构图视角的前提下，以 `Screen` 网格为焦点进行鼠标阻尼视差互动。
+* **入场推进与浮层聚焦运镜**：支持页面加载完成自动入场推进，以及展开/收起列表浮层时沿 `Screen` 方向平滑推进与退回（聚焦期间自动冻结鼠标视差，支持中途无缝折返）。
 * **CRT 屏幕动态换图**：支持外部传入任意本地路径或 CDN/OSS 图片链接，内置暗屏占位纹理与异步加载防竞态机制，切换时自动播放 CRT 换台干扰动画。
 * **自定义 Shader 与后期**：内置体积光束、UnrealBloom 泛光以及饱和度/对比度调色通道。
-
----
 
 ## 本地运行预览
 
@@ -18,8 +17,6 @@
 npm install
 npm run dev
 ```
-
----
 
 ## 集成到你的项目（以 Vue 3 为例）
 
@@ -49,9 +46,13 @@ npm install three
     <div ref="containerRef" class="scene-container"></div>
 
     <!-- 业务 UI 示例 -->
-    <button @click="switchScreen('https://example.com/project-cover.jpg')">
-      切换屏幕画面
-    </button>
+    <div class="controls">
+      <button @click="switchScreen('https://example.com/project-cover.jpg')">
+        切换屏幕画面
+      </button>
+      <button @click="openList">打开项目列表（推进）</button>
+      <button @click="closeList">返回主场景（退回）</button>
+    </div>
   </div>
 </template>
 
@@ -60,6 +61,7 @@ import { ref, onMounted, onUnmounted } from 'vue';
 import { RetroStudio } from '@/retro-studio';
 
 const containerRef = ref(null);
+const isListOpen = ref(false);
 let studio = null;
 
 onMounted(() => {
@@ -83,6 +85,14 @@ onMounted(() => {
     },
     cameraSwitch: {
       damping: 5.0,
+    },
+    sceneTransition: {
+      autoEnter: true,
+      enterSpeed: 1.2,
+      enterAmplitude: 0.25,
+      focusSpeed: 1.6,
+      focusAmplitude: 0.55,
+      returnSpeed: 1.4,
     },
     parallax: {
       rangeX: 0.1,
@@ -108,6 +118,18 @@ const switchScreen = (url) => {
   studio?.setScreenImage(url);
 };
 
+// 展开浮层列表并向 Screen 推进
+const openList = () => {
+  isListOpen.value = true;
+  studio?.focusScreen();
+};
+
+// 收起浮层列表并退回正常机位
+const closeList = () => {
+  isListOpen.value = false;
+  studio?.returnToScene();
+};
+
 // 必须调用 dispose() 释放 WebGL 上下文与事件监听，防止路由切换导致内存泄漏
 onUnmounted(() => {
   studio?.dispose();
@@ -124,8 +146,6 @@ onUnmounted(() => {
 </style>
 ```
 
----
-
 ## 初始化配置项 (`options`)
 
 | 参数 | 类型 | 默认值 | 说明 |
@@ -138,7 +158,8 @@ onUnmounted(() => {
 | `cameraOffset` | `object` | `{ x: 0, y: 0, z: 0 }` | 全局摄像机位置偏移（对横/竖屏机位同时生效） |
 | `cameras` | `object` | 见下方说明 | 分别微调 `landscape`（横屏）和 `portrait`（竖屏）相机的位置、角度与 FOV |
 | `cameraSwitch` | `object` | `{ damping: 5.0 }` | 横/竖屏切换摄像机时的平滑过渡阻尼（越大切换越快） |
-| `parallax` | `object` | `{ rangeX: 0.1, rangeY: 0.1, damping: 3.0, lookDistance: 5 }` | 鼠标视差幅度、阻尼系数与焦点距离 |
+| `sceneTransition` | `object` | 见下方说明 | 初始入场推进、展开浮层向 `Screen` 推进与退回的速度/幅度参数 |
+| `parallax` | `object` | `{ rangeX: 0.1, rangeY: 0.1, damping: 3.0, lookDistance: 5 }` | 鼠标视差幅度、阻尼系数与兜底焦点距离 |
 | `bloom` | `object` | `{ enabled: true, strength: 0.25, radius: 0.5, threshold: 0.85 }` | 泛光后期参数 |
 | `colorGrading` | `object` | `{ enabled: true, saturation: 1.45, contrast: 1.25, brightness: 0.0 }` | 画面饱和度、对比度与亮度微调 |
 
@@ -151,30 +172,54 @@ onUnmounted(() => {
 * `fov`: `number | null` — 传入数字直接覆盖 Blender 原始 FOV；为 `null` 时使用 Blender 原始 FOV。
 * `fovOffset`: `number` — 在基准 FOV 上增减的微调值。
 
----
+### `sceneTransition` 子配置说明
+
+* `autoEnter`: `boolean`（默认 `true`）— 模型加载完成后是否自动播放初始入场推进动画。
+* `enterSpeed`: `number`（默认 `1.2`）— 初始入场推进速度（`1.0` 约耗时 1 秒，越大越快）。
+* `enterAmplitude`: `number`（默认 `0.25`）— 初始入场推进幅度（相对相机到 `Screen` 距离的比例）。
+* `focusSpeed`: `number`（默认 `1.6`）— 调用 `focusScreen()` 向 `Screen` 推进的速度。
+* `focusAmplitude`: `number`（默认 `0.55`）— 调用 `focusScreen()` 向 `Screen` 推进的幅度（上限 `0.92`，防止穿模）。
+* `returnSpeed`: `number`（默认 `1.4`）— 调用 `returnToScene()` 从 `Screen` 退回正常机位的速度。
 
 ## 实例方法 (API)
 
 * **`studio.setScreenImage(url)`**
   切换 CRT 屏幕封面图（支持外部 CDN/OSS 链接；若模型尚未加载完会自动缓存，快速连续调用会自动丢弃过期请求），切换时触发换台干扰过渡动画并释放旧贴图显存。
+
+* **`studio.enterScene(options?)`**
+  播放初始入场推进动画（从后方推入正常机位），返回 `Promise`。可按需传入 `{ speed, amplitude }` 临时覆盖默认参数。
+
+* **`studio.focusScreen(options?)`**
+  展开列表浮层时调用：摄像机从当前位置向 `Screen` 平滑推进，同时冻结鼠标视差，返回 `Promise`。可按需传入 `{ speed, amplitude }` 临时覆盖默认参数。
+
+* **`studio.returnToScene(options?)`**
+  收起列表浮层回到主页面时调用：摄像机从当前推进位置平滑退回正常机位并恢复鼠标视差，返回 `Promise`。可按需传入 `{ speed }` 临时覆盖默认速度。
+
+* **`studio.setSceneTransition({ enterSpeed, enterAmplitude, focusSpeed, focusAmplitude, returnSpeed })`**
+  运行时动态调整入场、聚焦推进与退回的速度和幅度参数。
+
 * **`studio.setCameraConfig(modeOrMap, config)`**
   运行时动态微调横/竖屏两台相机的参数，当前激活的机位会平滑过渡到新参数：
   * 单台修改：`studio.setCameraConfig('portrait', { fov: 55, offset: { y: 0.1 }, rotationOffset: { x: -2 } })`
   * 同时修改：`studio.setCameraConfig({ landscape: { fovOffset: -2 }, portrait: { fov: 58, offset: { z: 0.3 } } })`
+
 * **`studio.setCameraSwitch({ damping })`**
   运行时动态调整横/竖屏切换摄像机时的平滑过渡阻尼。
+
 * **`studio.setCameraOffset(x, y, z)`**
   运行时动态调整全局摄像机基准位置偏移。
+
 * **`studio.setParallax({ rangeX, rangeY, damping })`**
   运行时动态修改鼠标视差移动幅度与阻尼。
+
 * **`studio.setBloom({ enabled, strength, radius, threshold })`**
   运行时动态调整泛光后期强度与阈值。
+
 * **`studio.setColorGrading({ enabled, saturation, contrast, brightness })`**
   运行时动态调整画面饱和度、对比度与亮度。
+
 * **`studio.dispose()`**
   停止渲染循环、解绑监听、销毁几何体/材质/贴图及 WebGL 渲染器（组件卸载时**必须调用**）。
-
----
 
 ## 注意事项
 

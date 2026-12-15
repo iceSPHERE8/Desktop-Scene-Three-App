@@ -115,7 +115,7 @@ export class World {
                 this.scene.add(model);
                 model.updateMatrixWorld(true);
 
-                // 读取 Screen 原始世界中心作为视差焦点，再落位相机
+                // 读取 Screen 原始世界中心作为焦点，再落位相机
                 this.setupScreenLookTarget();
                 this.setupBlenderCameras(gltf);
 
@@ -139,7 +139,7 @@ export class World {
     setupScreenLookTarget() {
         if (!this.screenMesh) {
             console.warn(
-                '未找到名为 "Screen" 的网格，视差焦点将回退为前方固定距离',
+                '未找到名为 "Screen" 的网格，视差焦点与推进方向将回退为相机前方',
             );
             return;
         }
@@ -191,6 +191,17 @@ export class World {
             this.app.sizes.height,
             true,
         );
+
+        // 若开启自动入场推进，且外部尚未手动触发进/离场，则播放入场动画
+        if (
+            this.app.config.sceneTransition.autoEnter &&
+            this.app.cameraController.dolly.mode === "idle"
+        ) {
+            this.app.cameraController.enter();
+        }
+
+        // 立刻同步首帧位置，避免出现 1 帧跳变
+        this.app.cameraController.update(0);
     }
 
     extractCameraPreset(gltf, targetName) {

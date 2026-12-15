@@ -10,9 +10,9 @@ import { ColorGradingShader } from "./ColorGradingShader.js";
 
 const DEFAULT_CAMERA_TUNING = {
     offset: { x: 0, y: 0, z: 0 },
-    rotationOffset: { x: 0, y: 0, z: 0 }, // 单位：度（x 俯仰、y 偏航、z 滚转）
-    fov: null, // 填数字直接覆盖 Blender FOV，null 则使用 Blender 原始 FOV
-    fovOffset: 0, // 在基准 FOV 上增减的微调值
+    rotationOffset: { x: 0, y: 0, z: 0 },
+    fov: null,
+    fovOffset: 0,
 };
 
 function mergeCameraTuning(base, override = {}) {
@@ -49,7 +49,7 @@ export class RetroStudio {
                 portrait: mergeCameraTuning(
                     {
                         ...DEFAULT_CAMERA_TUNING,
-                        fovOffset: 20, // 手机竖屏默认略微拉宽视角，按实际观感自由调整或改用 fov 指定
+                        fovOffset: 10,
                     },
                     options.cameras?.portrait,
                 ),
@@ -64,6 +64,15 @@ export class RetroStudio {
             cameraSwitch: {
                 damping: 5.0,
                 ...options.cameraSwitch,
+            },
+            sceneTransition: {
+                autoEnter: true, // 页面加载完成后是否自动播放入场推进
+                enterSpeed: 1.2, // 初始入场推进速度
+                enterAmplitude: 0.25, // 初始入场推进幅度
+                focusSpeed: 1.6, // 打开列表：向 Screen 推进速度
+                focusAmplitude: 0.55, // 打开列表：向 Screen 推进幅度（0 ~ 0.92）
+                returnSpeed: 1.4, // 关闭列表：从 Screen 退回正常机位速度
+                ...options.sceneTransition,
             },
             bloom: {
                 enabled: true,
@@ -94,6 +103,11 @@ export class RetroStudio {
         this.cameraController = new CameraParallax(this.camera, {
             ...this.config.parallax,
             switchDamping: this.config.cameraSwitch.damping,
+            enterSpeed: this.config.sceneTransition.enterSpeed,
+            enterAmplitude: this.config.sceneTransition.enterAmplitude,
+            focusSpeed: this.config.sceneTransition.focusSpeed,
+            focusAmplitude: this.config.sceneTransition.focusAmplitude,
+            returnSpeed: this.config.sceneTransition.returnSpeed,
         });
         this.world = new World(this);
 
@@ -204,11 +218,41 @@ export class RetroStudio {
         this.world.setScreenImage(url);
     }
 
-    /**
-     * 动态微调横屏/竖屏两台相机的参数，支持两种传参方式：
-     * 1. 单台修改：setCameraConfig('portrait', { fov: 55, offset: { y: 0.1 }, rotationOffset: { x: -2 } })
-     * 2. 同时修改：setCameraConfig({ landscape: { fovOffset: -2 }, portrait: { fov: 58, offset: { z: 0.3 } } })
-     */
+    /** 播放初始入场推进动画（从后方推入正常机位） */
+    enterScene(options) {
+        return this.cameraController.enter(options);
+    }
+
+    /** 点击按钮展开列表：摄像机向 Screen 推进 */
+    focusScreen(options) {
+        return this.cameraController.focusScreen(options);
+    }
+
+    /** 点击返回主页面：摄像机从 Screen 平滑退回正常机位 */
+    returnToScene(options) {
+        return this.cameraController.returnToScene(options);
+    }
+
+    /** 动态调整入场、推进与退回的速度/幅度参数 */
+    setSceneTransition({
+        enterSpeed,
+        enterAmplitude,
+        focusSpeed,
+        focusAmplitude,
+        returnSpeed,
+    } = {}) {
+        if (enterSpeed !== undefined)
+            this.cameraController.enterSpeed = enterSpeed;
+        if (enterAmplitude !== undefined)
+            this.cameraController.enterAmplitude = enterAmplitude;
+        if (focusSpeed !== undefined)
+            this.cameraController.focusSpeed = focusSpeed;
+        if (focusAmplitude !== undefined)
+            this.cameraController.focusAmplitude = focusAmplitude;
+        if (returnSpeed !== undefined)
+            this.cameraController.returnSpeed = returnSpeed;
+    }
+
     setCameraConfig(modeOrMap, config) {
         if (typeof modeOrMap === "string") {
             if (!this.config.cameras[modeOrMap]) return;
@@ -251,7 +295,6 @@ export class RetroStudio {
         if (damping !== undefined) this.cameraController.damping = damping;
     }
 
-    /** 全局摄像机位置偏移（对横/竖屏同时生效） */
     setCameraOffset(x, y, z) {
         this.config.cameraOffset = { x, y, z };
         this.world.applyCameraOffset(x, y, z);
