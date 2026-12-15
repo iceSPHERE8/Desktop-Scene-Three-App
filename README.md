@@ -4,9 +4,10 @@
 
 ## 核心特性
 
-* **全烘焙工作流 + Draco 压缩**：低显存占用、高帧率，内置本地 Draco 解码器，无外部 CDN 依赖。
-* **视差交互**：自动接管 Blender 相机机位，支持鼠标阻尼视差与位移幅度限制。
-* **CRT 屏幕动态换图**：支持外部传入任意图片 URL，切换时自动播放 CRT 换台干扰动画。
+* **全烘焙工作流 + Draco / WebP 压缩**：低显存占用、高帧率，内置本地 Draco 解码器，无外部 CDN 依赖。
+* **横/竖屏双机位平滑切换**：自动检测容器宽高比（`< 1` 切换为竖屏机位，`>= 1` 切换为横屏机位），在窗口缩放时平滑过渡位置、旋转与 FOV，并支持对两台相机分别进行细微调试。
+* **视差交互**：基于当前机位支持鼠标阻尼视差与位移幅度限制。
+* **CRT 屏幕动态换图**：支持外部传入任意本地路径或 CDN/OSS 图片链接，内置暗屏占位纹理与异步加载防竞态机制，切换时自动播放 CRT 换台干扰动画。
 * **自定义 Shader 与后期**：内置体积光束、UnrealBloom 泛光以及饱和度/对比度调色通道。
 
 ---
@@ -48,7 +49,9 @@ npm install three
     <div ref="containerRef" class="scene-container"></div>
 
     <!-- 业务 UI 示例 -->
-    <button @click="switchScreen('/images/demo.jpg')">切换屏幕画面</button>
+    <button @click="switchScreen('https://example.com/project-cover.jpg')">
+      切换屏幕画面
+    </button>
   </div>
 </template>
 
@@ -62,8 +65,25 @@ let studio = null;
 onMounted(() => {
   studio = new RetroStudio(containerRef.value, {
     assetBasePath: '/retro-studio',
-    defaultScreenImage: '/retro-studio/textures/screen_1.jpg',
+    defaultScreenImage: 'https://example.com/initial-cover.jpg', // 由外部业务传入初始封面
     cameraOffset: { x: 0, y: 0, z: 0 },
+    cameras: {
+      landscape: {
+        offset: { x: 0, y: 0, z: 0 },
+        rotationOffset: { x: 0, y: 0, z: 0 },
+        fov: null,
+        fovOffset: 0,
+      },
+      portrait: {
+        offset: { x: 0, y: 0, z: 0 },
+        rotationOffset: { x: 0, y: 0, z: 0 },
+        fov: null,     // 填具体数字可直接覆盖 Blender FOV
+        fovOffset: 10, // 在 Blender 原 FOV 基础上增减
+      },
+    },
+    cameraSwitch: {
+      damping: 5.0,
+    },
     parallax: {
       rangeX: 0.1,
       rangeY: 0.1,
@@ -112,22 +132,39 @@ onUnmounted(() => {
 | :--- | :--- | :--- | :--- |
 | `assetBasePath` | `string` | `'/retro-studio'` | 静态资源根目录（部署在二级路径时需同步修改） |
 | `dracoDecoderPath` | `string` | `''` | 自定义 Draco 解码器路径，留空默认读取 `${assetBasePath}/draco/` |
-| `textureExt` | `string` | `'webp'` | 烘焙贴图文件后缀名（`'png'` / `'jpg'` / `'webp'`） |
-| `defaultScreenImage` | `string` | `'/retro-studio/textures/screen_1.jpg'` | 屏幕初始显示的图片路径 |
+| `textureExt` | `string` | `'webp'` | 烘焙贴图文件后缀名（`'webp'` / `'png'` / `'jpg'`） |
+| `defaultScreenImage` | `string` | `''` | 屏幕初始显示的封面图 URL，留空时显示暗屏待机效果 |
 | `background` | `string` | `'#1a1a1a'` | 场景背景色 |
-| `cameraOffset` | `object` | `{ x: 0, y: 0, z: 0 }` | 相对 Blender 原始机位的偏移量 |
+| `cameraOffset` | `object` | `{ x: 0, y: 0, z: 0 }` | 全局摄像机位置偏移（对横/竖屏机位同时生效） |
+| `cameras` | `object` | 见下方说明 | 分别微调 `landscape`（横屏）和 `portrait`（竖屏）相机的位置、角度与 FOV |
+| `cameraSwitch` | `object` | `{ damping: 5.0 }` | 横/竖屏切换摄像机时的平滑过渡阻尼（越大切换越快） |
 | `parallax` | `object` | `{ rangeX: 0.1, rangeY: 0.1, damping: 3.0, lookDistance: 5 }` | 鼠标视差幅度、阻尼系数与焦点距离 |
 | `bloom` | `object` | `{ enabled: true, strength: 0.25, radius: 0.5, threshold: 0.85 }` | 泛光后期参数 |
 | `colorGrading` | `object` | `{ enabled: true, saturation: 1.45, contrast: 1.25, brightness: 0.0 }` | 画面饱和度、对比度与亮度微调 |
+
+### `cameras` 子配置说明
+
+`cameras.landscape`（横屏，默认 `fovOffset: 0`）与 `cameras.portrait`（手机竖屏，默认 `fovOffset: 10`）均支持以下字段：
+
+* `offset`: `{ x, y, z }` — 该机位专属的位置微调偏移。
+* `rotationOffset`: `{ x, y, z }` — 该机位专属的角度微调（单位：度；`x` 俯仰、`y` 左右偏航、`z` 滚转）。
+* `fov`: `number | null` — 传入数字直接覆盖 Blender 原始 FOV；为 `null` 时使用 Blender 原始 FOV。
+* `fovOffset`: `number` — 在基准 FOV 上增减的微调值。
 
 ---
 
 ## 实例方法 (API)
 
 * **`studio.setScreenImage(url)`**
-  切换 CRT 屏幕贴图，自动触发换台干扰过渡动画并释放旧贴图显存。
+  切换 CRT 屏幕封面图（支持外部 CDN/OSS 链接；若模型尚未加载完会自动缓存，快速连续调用会自动丢弃过期请求），切换时触发换台干扰过渡动画并释放旧贴图显存。
+* **`studio.setCameraConfig(modeOrMap, config)`**
+  运行时动态微调横/竖屏两台相机的参数，当前激活的机位会平滑过渡到新参数：
+  * 单台修改：`studio.setCameraConfig('portrait', { fov: 55, offset: { y: 0.1 }, rotationOffset: { x: -2 } })`
+  * 同时修改：`studio.setCameraConfig({ landscape: { fovOffset: -2 }, portrait: { fov: 58, offset: { z: 0.3 } } })`
+* **`studio.setCameraSwitch({ damping })`**
+  运行时动态调整横/竖屏切换摄像机时的平滑过渡阻尼。
 * **`studio.setCameraOffset(x, y, z)`**
-  运行时动态调整摄像机相对原机位的基准偏移。
+  运行时动态调整全局摄像机基准位置偏移。
 * **`studio.setParallax({ rangeX, rangeY, damping })`**
   运行时动态修改鼠标视差移动幅度与阻尼。
 * **`studio.setBloom({ enabled, strength, radius, threshold })`**

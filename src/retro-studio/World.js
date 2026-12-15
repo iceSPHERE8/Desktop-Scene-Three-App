@@ -4,6 +4,9 @@ import { DRACOLoader } from "three/addons/loaders/DRACOLoader.js";
 import { createLightBeamMaterial } from "./LightBeamMaterial.js";
 import { createCRTScreenMaterial } from "./CrtScreenMaterial.js";
 
+const LANDSCAPE_CAMERA_NAME = "01_Main_reference_composition_1920_1080";
+const PORTRAIT_CAMERA_NAME = "02_Main_reference_composition_1080_1920";
+
 export class World {
     constructor(app) {
         this.app = app;
@@ -13,11 +16,17 @@ export class World {
 
         this.mixer = null;
         this.textureLoader = new THREE.TextureLoader();
-        this.textureLoader.setCrossOrigin("anonymous"); // 支持外部 CDN / OSS 封面图链接
+        this.textureLoader.setCrossOrigin("anonymous");
 
         this.lightBeamMaterial = null;
         this.screenMaterial = null;
-        this.originalCameraPos = null;
+
+        // 保存 Blender 导出的原始双机位预设
+        this.cameraPresets = {
+            landscape: null,
+            portrait: null,
+        };
+        this.activeCameraMode = null;
 
         this.hasLoadedInitialScreen = false;
         this.pendingScreenImage = app.config.defaultScreenImage || null;
@@ -88,7 +97,6 @@ export class World {
                         });
                         child.material = this.screenMaterial;
 
-                        // 若模型加载完成前外部已传入封面，立即加载
                         if (this.pendingScreenImage) {
                             const url = this.pendingScreenImage;
                             this.pendingScreenImage = null;
@@ -104,10 +112,9 @@ export class World {
                 });
 
                 this.scene.add(model);
+                model.updateMatrixWorld(true);
 
-                if (gltf.cameras && gltf.cameras.length > 0) {
-                    this.setupBlenderCamera(gltf.cameras[0]);
-                }
+                this.setupBlenderCameras(gltf);
 
                 if (gltf.animations && gltf.animations.length > 0) {
                     this.mixer = new THREE.AnimationMixer(model);
@@ -124,6 +131,156 @@ export class World {
                 console.error("Draco GLB 模型加载失败:", modelPath, error);
             },
         );
+    }
+
+    setupBlenderCameras(gltf) {
+        console.log(
+            "[RetroStudio] GLB 内检测到的相机:",
+            (gltf.cameras || []).map((c) => ({
+                name: c.name,
+                parentName: c.parent?.name,
+                fov: c.isPerspectiveCamera ? Number(c.fov.toFixed(2)) : null,
+            })),
+        );
+
+        const landscape = this.extractCameraPreset(gltf, LANDSCAPE_CAMERA_NAME);
+        const portrait = this.extractCameraPreset(gltf, PORTRAIT_CAMERA_NAME);
+        const fallback = gltf.cameras?.[0]
+            ? this.buildPresetFromCamera(gltf.cameras[0])
+            : null;
+
+        if (!landscape) {
+            console.warn(
+                `未找到横屏相机 "${LANDSCAPE_CAMERA_NAME}"，已回退默认相机`,
+            );
+        }
+        if (!portrait) {
+            console.warn(
+                `未找到竖屏相机 "${PORTRAIT_CAMERA_NAME}"，已回退默认相机`,
+            );
+        }
+
+        this.cameraPresets.landscape = landscape || portrait || fallback;
+        this.cameraPresets.portrait = portrait || landscape || fallback;
+
+        if (!this.cameraPresets.landscape) return;
+
+        // 应用全局初始偏移
+        const { x, y, z } = this.app.config.cameraOffset;
+        this.app.cameraController.setCameraOffset(x, y, z, true);
+
+        // 首次加载直接落位到当前宽高比对应的机位
+        this.updateCameraForViewport(
+            this.app.sizes.width,
+            this.app.sizes.height,
+            true,
+        );
+    }
+
+    extractCameraPreset(gltf, targetName) {
+        const node = gltf.scene.getObjectByName(targetName);
+        if (node) {
+            const cam = node.isCamera
+                ? node
+                : node.children.find((child) => child.isCamera);
+            if (cam) return this.buildPresetFromCamera(cam);
+        }
+
+        const matched = (gltf.cameras || []).find(
+            (cam) =>
+                cam.name === targetName ||
+                cam.parent?.name === targetName ||
+                cam.name.includes(targetName),
+        );
+        return matched ? this.buildPresetFromCamera(matched) : null;
+    }
+
+    buildPresetFromCamera(cam) {
+        cam.updateMatrixWorld(true);
+        const position = new THREE.Vector3();
+        const quaternion = new THREE.Quaternion();
+        cam.getWorldPosition(position);
+        cam.getWorldQuaternion(quaternion);
+
+        return {
+            position,
+            quaternion,
+            fov: cam.isPerspectiveCamera ? cam.fov : 45,
+            near: 0.1,
+            far: 200,
+        };
+    }
+
+    /** 将 Blender 原始机位与对应模式的微调参数合成为最终预设 */
+    getResolvedCameraPreset(mode) {
+        const base = this.cameraPresets[mode];
+        if (!base) return null;
+
+        const tuning = this.app.config.cameras?.[mode] || {};
+        const offset = tuning.offset || { x: 0, y: 0, z: 0 };
+        const rot = tuning.rotationOffset || { x: 0, y: 0, z: 0 };
+
+        // 1. 叠加该机位专属的位置微调
+        const position = base.position
+            .clone()
+            .add(new THREE.Vector3(offset.x || 0, offset.y || 0, offset.z || 0));
+
+        // 2. 叠加该机位专属的角度微调（本地坐标：x 俯仰、y 左右偏航、z 滚转，单位：度）
+        const rotOffsetQuat = new THREE.Quaternion().setFromEuler(
+            new THREE.Euler(
+                THREE.MathUtils.degToRad(rot.x || 0),
+                THREE.MathUtils.degToRad(rot.y || 0),
+                THREE.MathUtils.degToRad(rot.z || 0),
+                "YXZ",
+            ),
+        );
+        const quaternion = base.quaternion.clone().multiply(rotOffsetQuat);
+
+        // 3. 计算最终 FOV（支持直接指定 fov 或叠加 fovOffset）
+        const baseFov =
+            typeof tuning.fov === "number" ? tuning.fov : base.fov;
+        const fov = THREE.MathUtils.clamp(
+            baseFov + (tuning.fovOffset || 0),
+            10,
+            120,
+        );
+
+        return {
+            position,
+            quaternion,
+            fov,
+            near: base.near,
+            far: base.far,
+        };
+    }
+
+    /** 运行时修改任意机位参数后调用，若当前正处于该模式则平滑生效 */
+    refreshActiveCamera(immediate = false) {
+        if (!this.activeCameraMode) return;
+        const preset = this.getResolvedCameraPreset(this.activeCameraMode);
+        if (preset) {
+            this.app.cameraController.setPreset(preset, immediate);
+        }
+    }
+
+    /** 浏览器/容器尺寸变化时调用，跨越 1:1 比例时平滑切换相机 */
+    onResize(width, height) {
+        this.updateCameraForViewport(width, height, false);
+    }
+
+    updateCameraForViewport(width, height, immediate = false) {
+        if (!this.cameraPresets.landscape || height <= 0) return;
+
+        const targetMode = width / height < 1 ? "portrait" : "landscape";
+        if (!immediate && targetMode === this.activeCameraMode) return;
+
+        this.activeCameraMode = targetMode;
+        const resolvedPreset = this.getResolvedCameraPreset(targetMode);
+        this.app.cameraController.setPreset(resolvedPreset, immediate);
+    }
+
+    applyCameraOffset(x = 0, y = 0, z = 0) {
+        this.app.cameraController?.setCameraOffset(x, y, z, false);
     }
 
     applyBakedTexture(mesh) {
@@ -155,7 +312,6 @@ export class World {
     setScreenImage(imageUrl) {
         if (!imageUrl) return;
 
-        // 模型尚未加载完成时，缓存最新的封面地址
         if (!this.screenMaterial) {
             this.pendingScreenImage = imageUrl;
             return;
@@ -166,7 +322,6 @@ export class World {
         this.textureLoader.load(
             imageUrl,
             (newTexture) => {
-                // 组件已销毁或用户已快速切换到更新的图片时，直接丢弃过期请求
                 if (
                     this.app.isDisposed ||
                     requestId !== this.screenRequestId
@@ -180,7 +335,6 @@ export class World {
                 newTexture.minFilter = THREE.LinearFilter;
                 newTexture.magFilter = THREE.LinearFilter;
 
-                // 首次加载封面：直接替换默认暗屏占位，不触发换台干扰动画
                 if (!this.hasLoadedInitialScreen) {
                     const oldTexture =
                         this.screenMaterial.uniforms.uTexture.value;
@@ -202,43 +356,6 @@ export class World {
             undefined,
             (err) => console.error("屏幕封面加载失败:", imageUrl, err),
         );
-    }
-
-    setupBlenderCamera(glbCamera) {
-        glbCamera.updateMatrixWorld(true);
-        this.scene.attach(glbCamera);
-
-        this.originalCameraPos = glbCamera.position.clone();
-
-        if (glbCamera.isPerspectiveCamera) {
-            glbCamera.aspect = this.app.sizes.width / this.app.sizes.height;
-            glbCamera.near = 0.1;
-            glbCamera.far = 200;
-            glbCamera.updateProjectionMatrix();
-        }
-
-        this.app.camera = glbCamera;
-
-        if (this.app.renderPass) {
-            this.app.renderPass.camera = glbCamera;
-        }
-
-        const { x, y, z } = this.app.config.cameraOffset;
-        this.applyCameraOffset(x, y, z);
-    }
-
-    applyCameraOffset(x = 0, y = 0, z = 0) {
-        if (!this.originalCameraPos || !this.app.camera) return;
-
-        this.app.camera.position.set(
-            this.originalCameraPos.x + x,
-            this.originalCameraPos.y + y,
-            this.originalCameraPos.z + z,
-        );
-
-        if (this.app.cameraController) {
-            this.app.cameraController.setCamera(this.app.camera);
-        }
     }
 
     update(delta) {

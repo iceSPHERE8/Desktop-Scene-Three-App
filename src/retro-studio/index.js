@@ -8,27 +8,62 @@ import { World } from "./World.js";
 import { CameraParallax } from "./CameraParallax.js";
 import { ColorGradingShader } from "./ColorGradingShader.js";
 
+const DEFAULT_CAMERA_TUNING = {
+    offset: { x: 0, y: 0, z: 0 },
+    rotationOffset: { x: 0, y: 0, z: 0 }, // 单位：度（x 俯仰、y 偏航、z 滚转）
+    fov: null, // 填数字直接覆盖 Blender FOV，null 则使用 Blender 原始 FOV
+    fovOffset: 0, // 在基准 FOV 上增减的微调值
+};
+
+function mergeCameraTuning(base, override = {}) {
+    return {
+        ...base,
+        ...override,
+        offset: { ...base.offset, ...override.offset },
+        rotationOffset: {
+            ...base.rotationOffset,
+            ...override.rotationOffset,
+        },
+    };
+}
+
 export class RetroStudio {
     constructor(container, options = {}) {
         this.container = container;
         this.isDisposed = false;
         this.rafId = null;
 
-        // 合并默认配置
         this.config = {
             assetBasePath: "/retro-studio",
             background: "#1a1a1a",
             textureExt: "webp",
-            defaultScreenImage: "", // 默认留空，由外部业务传入当前项目封面
+            defaultScreenImage: "",
             dracoDecoderPath: "",
             ...options,
             cameraOffset: { x: 0, y: 0, z: 0, ...options.cameraOffset },
+            cameras: {
+                landscape: mergeCameraTuning(
+                    DEFAULT_CAMERA_TUNING,
+                    options.cameras?.landscape,
+                ),
+                portrait: mergeCameraTuning(
+                    {
+                        ...DEFAULT_CAMERA_TUNING,
+                        fovOffset: 20, // 手机竖屏默认略微拉宽视角，按实际观感自由调整或改用 fov 指定
+                    },
+                    options.cameras?.portrait,
+                ),
+            },
             parallax: {
                 rangeX: 0.1,
                 rangeY: 0.1,
                 damping: 3.0,
                 lookDistance: 5,
                 ...options.parallax,
+            },
+            cameraSwitch: {
+                damping: 5.0,
+                ...options.cameraSwitch,
             },
             bloom: {
                 enabled: true,
@@ -56,10 +91,10 @@ export class RetroStudio {
         this.initRenderer();
         this.initPostProcessing();
 
-        this.cameraController = new CameraParallax(
-            this.camera,
-            this.config.parallax,
-        );
+        this.cameraController = new CameraParallax(this.camera, {
+            ...this.config.parallax,
+            switchDamping: this.config.cameraSwitch.damping,
+        });
         this.world = new World(this);
 
         this.clock = new THREE.Clock();
@@ -77,7 +112,7 @@ export class RetroStudio {
             45,
             this.sizes.width / this.sizes.height,
             0.1,
-            100,
+            200,
         );
         this.scene.add(this.camera);
     }
@@ -154,6 +189,8 @@ export class RetroStudio {
         this.camera.aspect = width / height;
         this.camera.updateProjectionMatrix();
 
+        this.world?.onResize(width, height);
+
         const pixelRatio = Math.min(window.devicePixelRatio, 2);
         this.renderer.setSize(width, height);
         this.renderer.setPixelRatio(pixelRatio);
@@ -163,12 +200,44 @@ export class RetroStudio {
 
     // ================= 对外暴露的控制 API =================
 
-    /** 切换 CRT 屏幕图片（带换台动画） */
     setScreenImage(url) {
         this.world.setScreenImage(url);
     }
 
-    /** 动态调整 Bloom 参数 */
+    /**
+     * 动态微调横屏/竖屏两台相机的参数，支持两种传参方式：
+     * 1. 单台修改：setCameraConfig('portrait', { fov: 55, offset: { y: 0.1 }, rotationOffset: { x: -2 } })
+     * 2. 同时修改：setCameraConfig({ landscape: { fovOffset: -2 }, portrait: { fov: 58, offset: { z: 0.3 } } })
+     */
+    setCameraConfig(modeOrMap, config) {
+        if (typeof modeOrMap === "string") {
+            if (!this.config.cameras[modeOrMap]) return;
+            this.config.cameras[modeOrMap] = mergeCameraTuning(
+                this.config.cameras[modeOrMap],
+                config,
+            );
+        } else if (modeOrMap && typeof modeOrMap === "object") {
+            if (modeOrMap.landscape) {
+                this.config.cameras.landscape = mergeCameraTuning(
+                    this.config.cameras.landscape,
+                    modeOrMap.landscape,
+                );
+            }
+            if (modeOrMap.portrait) {
+                this.config.cameras.portrait = mergeCameraTuning(
+                    this.config.cameras.portrait,
+                    modeOrMap.portrait,
+                );
+            }
+        }
+        this.world?.refreshActiveCamera(false);
+    }
+
+    setCameraSwitch({ damping } = {}) {
+        if (damping !== undefined)
+            this.cameraController.switchDamping = damping;
+    }
+
     setBloom({ enabled, strength, radius, threshold } = {}) {
         if (enabled !== undefined) this.bloomPass.enabled = enabled;
         if (strength !== undefined) this.bloomPass.strength = strength;
@@ -176,20 +245,18 @@ export class RetroStudio {
         if (threshold !== undefined) this.bloomPass.threshold = threshold;
     }
 
-    /** 动态调整鼠标视差参数 */
     setParallax({ rangeX, rangeY, damping } = {}) {
         if (rangeX !== undefined) this.cameraController.rangeX = rangeX;
         if (rangeY !== undefined) this.cameraController.rangeY = rangeY;
         if (damping !== undefined) this.cameraController.damping = damping;
     }
 
-    /** 动态调整摄像机基准位置偏移 */
+    /** 全局摄像机位置偏移（对横/竖屏同时生效） */
     setCameraOffset(x, y, z) {
         this.config.cameraOffset = { x, y, z };
         this.world.applyCameraOffset(x, y, z);
     }
 
-    /** 动态调整画面饱和度和对比度 */
     setColorGrading({ enabled, saturation, contrast, brightness } = {}) {
         if (enabled !== undefined) this.colorGradingPass.enabled = enabled;
         if (saturation !== undefined)
@@ -212,7 +279,6 @@ export class RetroStudio {
         this.composer.render();
     }
 
-    /** 组件卸载时必须调用，防止内存和显存泄漏 */
     dispose() {
         this.isDisposed = true;
         window.cancelAnimationFrame(this.rafId);
