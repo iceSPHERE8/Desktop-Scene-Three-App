@@ -92,10 +92,7 @@ export class World {
                     // 2. CRT 屏幕材质
                     if (child.name === "Screen" && child.isMesh) {
                         this.screenMesh = child;
-                        this.screenMaterial = createCRTScreenMaterial({
-                            scanlineIntensity: 0.25,
-                            chromaticAberration: 0.0025,
-                        });
+                        this.screenMaterial = createCRTScreenMaterial();
                         child.material = this.screenMaterial;
 
                         if (this.pendingScreenImage) {
