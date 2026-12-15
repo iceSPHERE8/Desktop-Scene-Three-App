@@ -20,8 +20,8 @@ export class World {
 
         this.lightBeamMaterial = null;
         this.screenMaterial = null;
+        this.screenMesh = null;
 
-        // 保存 Blender 导出的原始双机位预设
         this.cameraPresets = {
             landscape: null,
             portrait: null,
@@ -91,6 +91,7 @@ export class World {
 
                     // 2. CRT 屏幕材质
                     if (child.name === "Screen" && child.isMesh) {
+                        this.screenMesh = child;
                         this.screenMaterial = createCRTScreenMaterial({
                             scanlineIntensity: 0.25,
                             chromaticAberration: 0.0025,
@@ -114,6 +115,8 @@ export class World {
                 this.scene.add(model);
                 model.updateMatrixWorld(true);
 
+                // 读取 Screen 原始世界中心作为视差焦点，再落位相机
+                this.setupScreenLookTarget();
                 this.setupBlenderCameras(gltf);
 
                 if (gltf.animations && gltf.animations.length > 0) {
@@ -131,6 +134,21 @@ export class World {
                 console.error("Draco GLB 模型加载失败:", modelPath, error);
             },
         );
+    }
+
+    setupScreenLookTarget() {
+        if (!this.screenMesh) {
+            console.warn(
+                '未找到名为 "Screen" 的网格，视差焦点将回退为前方固定距离',
+            );
+            return;
+        }
+
+        const box = new THREE.Box3().setFromObject(this.screenMesh);
+        const center = new THREE.Vector3();
+        box.getCenter(center);
+
+        this.app.cameraController.setLookTarget(center);
     }
 
     setupBlenderCameras(gltf) {
@@ -165,11 +183,9 @@ export class World {
 
         if (!this.cameraPresets.landscape) return;
 
-        // 应用全局初始偏移
         const { x, y, z } = this.app.config.cameraOffset;
         this.app.cameraController.setCameraOffset(x, y, z, true);
 
-        // 首次加载直接落位到当前宽高比对应的机位
         this.updateCameraForViewport(
             this.app.sizes.width,
             this.app.sizes.height,
@@ -211,7 +227,6 @@ export class World {
         };
     }
 
-    /** 将 Blender 原始机位与对应模式的微调参数合成为最终预设 */
     getResolvedCameraPreset(mode) {
         const base = this.cameraPresets[mode];
         if (!base) return null;
@@ -220,12 +235,10 @@ export class World {
         const offset = tuning.offset || { x: 0, y: 0, z: 0 };
         const rot = tuning.rotationOffset || { x: 0, y: 0, z: 0 };
 
-        // 1. 叠加该机位专属的位置微调
         const position = base.position
             .clone()
             .add(new THREE.Vector3(offset.x || 0, offset.y || 0, offset.z || 0));
 
-        // 2. 叠加该机位专属的角度微调（本地坐标：x 俯仰、y 左右偏航、z 滚转，单位：度）
         const rotOffsetQuat = new THREE.Quaternion().setFromEuler(
             new THREE.Euler(
                 THREE.MathUtils.degToRad(rot.x || 0),
@@ -236,7 +249,6 @@ export class World {
         );
         const quaternion = base.quaternion.clone().multiply(rotOffsetQuat);
 
-        // 3. 计算最终 FOV（支持直接指定 fov 或叠加 fovOffset）
         const baseFov =
             typeof tuning.fov === "number" ? tuning.fov : base.fov;
         const fov = THREE.MathUtils.clamp(
@@ -254,7 +266,6 @@ export class World {
         };
     }
 
-    /** 运行时修改任意机位参数后调用，若当前正处于该模式则平滑生效 */
     refreshActiveCamera(immediate = false) {
         if (!this.activeCameraMode) return;
         const preset = this.getResolvedCameraPreset(this.activeCameraMode);
@@ -263,7 +274,6 @@ export class World {
         }
     }
 
-    /** 浏览器/容器尺寸变化时调用，跨越 1:1 比例时平滑切换相机 */
     onResize(width, height) {
         this.updateCameraForViewport(width, height, false);
     }
